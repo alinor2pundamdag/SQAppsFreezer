@@ -337,7 +337,7 @@ private fun ProfileEditor(
     }
     var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
     var level by remember(existing?.id) { mutableStateOf(existing?.let { FreezeLevel.fromCode(it.freezeLevel) } ?: FreezeLevel.HARD_FREEZE) }
-    val selected = remember(existing?.id) { mutableStateOf(LinkedHashSet(initial)) }
+    var selected by remember(existing?.id) { mutableStateOf(initial) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(PickerFilter.ALL) }
 
@@ -345,7 +345,7 @@ private fun ProfileEditor(
         val byFilter = when (filter) {
             PickerFilter.ALL -> true
             PickerFilter.FROZEN -> a.isFrozen
-            PickerFilter.SELECTED -> selected.value.contains(a.packageName)
+            PickerFilter.SELECTED -> selected.contains(a.packageName)
         }
         byFilter && (query.isBlank() || a.appName.contains(query, true) || a.packageName.contains(query, true))
     }
@@ -408,7 +408,7 @@ private fun ProfileEditor(
                 item { Text("No matching apps.", color = TextMuted, fontSize = 12.sp) }
             }
             items(shown, key = { it.packageName }) { app ->
-                val checked = selected.value.contains(app.packageName)
+                val checked = selected.contains(app.packageName)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -419,7 +419,7 @@ private fun ProfileEditor(
                             RoundedCornerShape(9.dp)
                         )
                         .clickable {
-                            if (checked) selected.value.remove(app.packageName) else selected.value.add(app.packageName)
+                            selected = if (checked) selected - app.packageName else selected + app.packageName
                         }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -453,14 +453,14 @@ private fun ProfileEditor(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
             ) { Text("Cancel", fontSize = 12.sp) }
             Button(
-                onClick = { onSave(name, level, selected.value.toList()) },
+                onClick = { onSave(name, level, selected.toList()) },
                 modifier = Modifier.weight(1.6f).height(42.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = DeepSpace),
                 shape = RoundedCornerShape(11.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
             ) {
                 Text(
-                    "${if (existing == null) "Create" else "Save"} profile · ${selected.value.size}",
+                    "${if (existing == null) "Create" else "Save"} profile · ${selected.size}",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold
                 )
             }

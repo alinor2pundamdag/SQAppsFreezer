@@ -13,6 +13,7 @@ import com.sqappsfreezer.data.effectivePackage
 import com.sqappsfreezer.engine.EngineRouter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -29,22 +30,20 @@ class PanicTile : TileService() {
         CoroutineScope(Dispatchers.IO).launch {
             val db = SQDatabase.get(this@PanicTile)
             val router = EngineRouter(this@PanicTile)
-            db.appDao().observeFrozen().collect { apps ->
-                apps.forEach { app ->
-                    val result = router.unfreeze(app.effectivePackage(), app.userId)
-                    db.appDao().upsert(app.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
-                    db.logDao().insert(
-                        FreezeLog(
-                            packageName = app.packageName,
-                            action = "UNFREEZE",
-                            level = app.freezeLevel,
-                            engine = "QS_TILE",
-                            trigger = "PANIC",
-                            success = result.success,
-                            message = result.message
-                        )
+            db.appDao().observeFrozen().first().forEach { app ->
+                val result = router.unfreeze(app.effectivePackage(), app.userId)
+                db.appDao().upsert(app.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
+                db.logDao().insert(
+                    FreezeLog(
+                        packageName = app.packageName,
+                        action = "UNFREEZE",
+                        level = app.freezeLevel,
+                        engine = "QS_TILE",
+                        trigger = "PANIC",
+                        success = result.success,
+                        message = result.message
                     )
-                }
+                )
             }
         }
     }
@@ -89,12 +88,10 @@ class GamingTile : TileService() {
             val db = SQDatabase.get(this@GamingTile)
             val router = EngineRouter(this@GamingTile)
             // SAFETY: only apply a profile explicitly named "Gaming". No dangerous "freeze all" fallback.
-            var gamingPackages: List<String> = emptyList()
-            db.profileDao().observeAll().collect { list ->
-                gamingPackages = list.firstOrNull { it.name.equals("Gaming", ignoreCase = true) }
-                    ?.let { com.sqappsfreezer.data.ProfileRepository.parsePackages(it.packageNamesJson) }
-                    ?: emptyList()
-            }
+            val gamingPackages: List<String> = db.profileDao().observeAll().first()
+                .firstOrNull { it.name.equals("Gaming", ignoreCase = true) }
+                ?.let { com.sqappsfreezer.data.ProfileRepository.parsePackages(it.packageNamesJson) }
+                ?: emptyList()
             val toFreeze = gamingPackages
             toFreeze.forEach { pkg ->
                 val result = router.freeze(pkg, FreezeLevel.HARD_FREEZE)

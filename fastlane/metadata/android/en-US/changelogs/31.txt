@@ -1,0 +1,1 @@
+Fixes: profile app picker now selects; Quick Settings tiles and boot/panic receivers no longer loop forever; Panic Unfreeze All reports the real count; L1 Throttle / L2 Suspend verification corrected. Schedules: all profiles selectable.

@@ -761,8 +761,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun panicUnfreezeAll() {
         viewModelScope.launch {
             val frozen = _state.value.apps.filter { it.isFrozen }
-            frozen.forEach { unfreeze(it.packageName) }
-            _state.value = _state.value.copy(message = "Panic unfreeze done (${frozen.size} apps)")
+            if (frozen.isEmpty()) {
+                _state.value = _state.value.copy(message = "Nothing is frozen")
+                return@launch
+            }
+            _state.value = _state.value.copy(message = "Panic: unfreezing ${frozen.size} apps…")
+            var ok = 0
+            for (app in frozen) {
+                val result = withContext(Dispatchers.IO) {
+                    try { router.unfreeze(app.effectivePackage(), app.userId) }
+                    catch (e: Exception) { com.sqappsfreezer.engine.FreezeResult(false, e.message ?: "error") }
+                }
+                if (result.success) ok++
+                db.appDao().get(app.packageName)?.let { e ->
+                    db.appDao().update(e.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
+                }
+                db.logDao().insert(
+                    FreezeLog(
+                        packageName = app.packageName, action = "UNFREEZE", level = app.freezeLevel,
+                        engine = "ROUTER", trigger = "PANIC", success = result.success, message = result.message
+                    )
+                )
+            }
+            Haptics.done(getApplication())
+            ActionsNotifier.result(
+                getApplication(), 2103, "Panic unfreeze",
+                "Unfroze $ok of ${frozen.size} app(s)"
+            )
+            _state.value = _state.value.copy(message = "Panic unfreeze done ($ok/${frozen.size})")
         }
     }
 

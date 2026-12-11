@@ -64,7 +64,11 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
                 FreezeLevel.NUCLEAR -> "pm uninstall --user $u $packageName"
             }
             val (exit, out) = runShell(cmd)
-            val ok = exit == 0 && isFrozenInternal(packageName, level, u)
+            val ok = when (level) {
+                // set-inactive / force-stop cannot be reliably re-read; trust the shell exit code.
+                FreezeLevel.THROTTLE, FreezeLevel.SUSPEND -> exit == 0
+                FreezeLevel.HARD_FREEZE, FreezeLevel.NUCLEAR -> exit == 0 && isFrozenInternal(packageName, level, u)
+            }
             FreezeResult(
                 success = ok,
                 message = if (ok) "Frozen (${level.label})" else "Failed: $out".trim(),

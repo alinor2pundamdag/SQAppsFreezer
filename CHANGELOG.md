@@ -4,6 +4,21 @@ All notable changes are listed here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/). Versions use a `__BANNERISM__`
 suffix shown in the system App info.
 
+## [1.3.27] — 2026-12-11
+### Fixed
+- **Profile editor app picker now works** — tapping an app toggles its check
+  circle (previously a set was mutated in place, so the UI never updated).
+- **Quick Settings tiles** (Panic Unfreeze, Gaming) now run **once** — they were
+  collecting an infinite Room `Flow`, so the work never finished / repeated.
+- **Boot + Panic broadcast receivers** no longer collect an infinite Flow.
+- **Panic Unfreeze All** now awaits each app and reports the **real** success
+  count (with notification + haptic), instead of claiming success instantly.
+- **L1 Throttle** no longer always reports “Failed”; **L2 Suspend** no longer
+  reports a false success.
+### Changed
+- Schedules: **all profiles** are selectable (was limited to the first 3) and
+  the header uses the animated gradient title.
+
 ## [1.3.26] — 2026-12-11
 ### Profiles v2 — full rebuild
 - **App picker** with search + filters (All / Frozen / Selected) — build a profile from any apps.

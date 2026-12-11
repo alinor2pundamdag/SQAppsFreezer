@@ -3,6 +3,8 @@ package com.sqappsfreezer.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +60,10 @@ fun SchedulesScreen(
     var name by remember { mutableStateOf("") }
     var trigger by remember { mutableStateOf("SCREEN_OFF") }
     var profileId by remember { mutableStateOf(profiles.firstOrNull()?.id ?: -1L) }
+    LaunchedEffect(profiles) {
+        if (profiles.isEmpty()) profileId = -1L
+        else if (profileId <= 0L || profiles.none { it.id == profileId }) profileId = profiles.first().id
+    }
     var hour by remember { mutableStateOf("22") }
     var minute by remember { mutableStateOf("0") }
 
@@ -66,8 +73,9 @@ fun SchedulesScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = TextPrimary) }
-            Text("Schedules", color = NeonCyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Box(Modifier.weight(1f)) { GradientTitle("SCHEDULES", fontSize = 20.sp) }
         }
+        GradientRule()
 
         Text("Create a schedule that freezes a profile automatically.", color = TextMuted, fontSize = 12.sp)
 
@@ -103,8 +111,11 @@ fun SchedulesScreen(
         // Profile chips
         if (profiles.isNotEmpty()) {
             Text("Profile", color = TextMuted, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                profiles.take(3).forEach { p ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                profiles.forEach { p ->
                     val sel = p.id == profileId
                     Box(
                         modifier = Modifier
