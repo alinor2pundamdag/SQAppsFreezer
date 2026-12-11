@@ -1,0 +1,5 @@
+- R8 minify + resource shrink (APK ~20 MB -> ~3.3 MB).
+- New "AI Live Demo" animated walkthrough (first run + after each update).
+- Background Animation now pauses while the app is in the background.
+- Full Accessibility Service description visible in Android settings.
+- Version name now carries the __BANNERISM__ tag.

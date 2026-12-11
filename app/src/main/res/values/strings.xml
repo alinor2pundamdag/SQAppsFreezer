@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">SQAppsFreezer</string>
+    <string name="accessibility_service_label">SQAppsFreezer Freeze Helper</string>
+    <string name="accessibility_service_description">SQAppsFreezer uses this Accessibility Service ONLY as a fallback freeze engine when Shizuku is not available.\n\n• What it does: when an app you froze is relaunched, it re-applies the freeze (system \"Force stop\").\n• Why it is needed: Android blocks background force-stop without Shizuku or root, so this is the only no-root fallback.\n• Privacy: it never reads, stores, or sends your screen content, text, passwords, or personal data. Everything stays on your device, fully offline — no cloud, no ads, no analytics.\n• You can switch it off anytime in Settings ▸ Accessibility, or inside the app under Setup &amp; Permissions.\n\nFor the strongest, durable freeze, prefer Shizuku. Use Accessibility only when Shizuku is not an option.</string>
+</resources>

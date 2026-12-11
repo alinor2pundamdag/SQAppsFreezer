@@ -1,0 +1,16 @@
+SQAppsFreezer freezes background apps to save RAM, CPU and battery — with no root, using Shizuku.
+
+• Real freeze, no root — Shizuku-powered and durable.
+• Four freeze levels: L1 soft → L4 nuclear (uninstall for current user).
+• Freeze All / Unfreeze All with haptics and a result notification.
+• Profiles: group apps and apply a level in one tap (JSON import/export).
+• Schedules: freeze automatically on screen-off or at a set time.
+• Zombie Detector: finds heavy background apps you rarely open.
+• Live RAM monitor with a per-app breakdown.
+• Clone / dual-app aware: freeze apps per Android user.
+• Glassy premium UI, themes, and a live animated backdrop.
+• AI Live Demo that shows every button.
+
+100% on-device. No internet permission, no ads, no trackers, no accounts.
+Requires Android 10+ and the Shizuku app for best results.
+Licensed under GPL-3.0.

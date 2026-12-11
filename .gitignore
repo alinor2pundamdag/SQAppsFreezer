@@ -1,0 +1,23 @@
+# ---- Gradle / build output ----
+/build/
+/app/build/
+.gradle/
+.kotlin/
+local.properties
+
+# ---- Signing material — NEVER commit ----
+keystore.properties
+*.jks
+*.keystore
+*.p12
+
+# ---- IDE / OS ----
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# ---- Android extras ----
+/captures/
+.externalNativeBuild/
+.cxx/
