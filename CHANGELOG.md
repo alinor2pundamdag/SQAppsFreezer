@@ -4,6 +4,17 @@ All notable changes are listed here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/). Versions use a `__BANNERISM__`
 suffix shown in the system App info.
 
+## [1.3.26] — 2026-12-11
+### Profiles v2 — full rebuild
+- **App picker** with search + filters (All / Frozen / Selected) — build a profile from any apps.
+- **Edit / rename** a profile and change its level or members.
+- **Thaw** a profile (unfreeze all of its apps).
+- **Accurate Apply** — awaits each app, reports the real success count, with notification + haptic.
+- **Delete confirmation** dialog.
+- **Copy JSON · Share · Export to file · Import paste + Import file.**
+- Persisted active profile, empty state, and schedule-usage count per profile.
+- No more auto-apply on create. No DB migration required.
+
 ## [1.3.24] — 2026-12-11
 ### Changed
 - **R8 minify + resource shrink enabled** — APK reduced ~20 MB → ~3.3 MB.

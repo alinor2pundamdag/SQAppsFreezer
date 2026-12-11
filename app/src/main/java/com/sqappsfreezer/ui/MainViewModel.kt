@@ -35,6 +35,7 @@ data class UiState(
     // Phase 3: profiles
     val profiles: List<com.sqappsfreezer.data.Profile> = emptyList(),
     val activeProfileId: Long? = null,
+    val busyProfileId: Long? = null,
     // Phase 6: zombie suggestions
     val zombies: List<com.sqappsfreezer.engine.ZombieCandidate> = emptyList(),
     // Live RAM monitor
@@ -118,6 +119,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refreshSetupStatus(); refreshEngineStatus()
             }
         } catch (e: Exception) { }
+        _state.value = _state.value.copy(
+            activeProfileId = profilePrefs.getLong("active_profile_id", -1L).takeIf { it > 0L }
+        )
         refreshSetupStatus()
     }
 
@@ -255,29 +259,143 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Phase 3: Profiles ----
 
+    private val profilePrefs: android.content.SharedPreferences
+        get() = getApplication<Application>().getSharedPreferences("sq_profiles", android.content.Context.MODE_PRIVATE)
+
+    private fun persistActiveProfile(id: Long?) {
+        profilePrefs.edit().apply {
+            if (id == null) remove("active_profile_id") else putLong("active_profile_id", id)
+        }.apply()
+    }
+
     fun createProfile(name: String, level: FreezeLevel, packages: List<String>) {
         viewModelScope.launch {
-            val id = profileRepo.create(name, level, packages)
-            _state.value = _state.value.copy(message = "Profile '$name' created")
-            if (id > 0) applyProfile(id)
+            val clean = packages.distinct().filter { it.isNotBlank() }
+            if (clean.isEmpty()) {
+                _state.value = _state.value.copy(message = "Pick at least one app for '${name.trim()}'")
+                return@launch
+            }
+            profileRepo.create(name.trim().ifBlank { "Profile" }, level, clean)
+            _state.value = _state.value.copy(message = "Profile '${name.trim()}' created (${clean.size} apps)")
         }
     }
 
+    fun updateProfile(profileId: Long, name: String, level: FreezeLevel, packages: List<String>) {
+        viewModelScope.launch {
+            val existing = profileRepo.get(profileId) ?: return@launch
+            val clean = packages.distinct().filter { it.isNotBlank() }
+            profileRepo.update(
+                existing.copy(
+                    name = name.trim().ifBlank { existing.name },
+                    freezeLevel = level.code,
+                    packageNamesJson = org.json.JSONArray(clean).toString()
+                )
+            )
+            _state.value = _state.value.copy(message = "Profile updated (${clean.size} apps)")
+        }
+    }
+
+    /** Freeze every freezable member of the profile, reporting the real success count. */
     fun applyProfile(profileId: Long) {
         viewModelScope.launch {
             val profile = profileRepo.get(profileId) ?: return@launch
             val level = FreezeLevel.fromCode(profile.freezeLevel)
-            val pkgs = profileRepo.packagesOf(profile)
-            _state.value = _state.value.copy(activeProfileId = profileId, message = "Applying '${profile.name}'…")
-            pkgs.forEach { pkg -> freeze(pkg, level) }
-            _state.value = _state.value.copy(message = "Profile '${profile.name}' applied (${pkgs.size} apps)")
+            val appMap = _state.value.apps.associateBy { it.packageName }
+            val targets = profileRepo.packagesOf(profile).filter { pkg ->
+                val e = appMap[pkg]
+                e == null || (!e.isBlocked && !e.isSystem)
+            }
+            if (targets.isEmpty()) {
+                _state.value = _state.value.copy(message = "Profile '${profile.name}' has no freezable apps")
+                return@launch
+            }
+            _state.value = _state.value.copy(busyProfileId = profileId, message = "Applying '${profile.name}'…")
+            var ok = 0
+            for (pkg in targets) {
+                val userId = appMap[pkg]?.userId ?: 0
+                val result = withContext(Dispatchers.IO) {
+                    try { router.freeze(pkg, level, userId) }
+                    catch (e: Exception) { com.sqappsfreezer.engine.FreezeResult(false, e.message ?: "error") }
+                }
+                if (result.success) ok++
+                db.appDao().get(pkg)?.let { e ->
+                    db.appDao().update(
+                        e.copy(
+                            isFrozen = result.success,
+                            freezeLevel = level.code,
+                            lastFrozenTime = if (result.success) System.currentTimeMillis() else e.lastFrozenTime,
+                            lastActionTime = System.currentTimeMillis(),
+                            profileId = if (result.success) profileId else e.profileId
+                        )
+                    )
+                }
+                db.logDao().insert(
+                    FreezeLog(
+                        packageName = pkg, action = "FREEZE", level = level.code,
+                        engine = "PROFILE", trigger = "PROFILE", success = result.success, message = result.message
+                    )
+                )
+            }
+            persistActiveProfile(profileId)
+            Haptics.done(getApplication())
+            ActionsNotifier.result(
+                getApplication(), 2101, "Profile applied",
+                "Froze $ok of ${targets.size} app(s) — '${profile.name}'"
+            )
+            _state.value = _state.value.copy(
+                busyProfileId = null, activeProfileId = profileId,
+                message = "Profile '${profile.name}': $ok/${targets.size} frozen"
+            )
+            refreshEngineStatus()
+        }
+    }
+
+    /** Unfreeze every member of the profile. */
+    fun thawProfile(profileId: Long) {
+        viewModelScope.launch {
+            val profile = profileRepo.get(profileId) ?: return@launch
+            val appMap = _state.value.apps.associateBy { it.packageName }
+            val targets = profileRepo.packagesOf(profile)
+            if (targets.isEmpty()) return@launch
+            _state.value = _state.value.copy(busyProfileId = profileId, message = "Thawing '${profile.name}'…")
+            var ok = 0
+            for (pkg in targets) {
+                val userId = appMap[pkg]?.userId ?: 0
+                val result = withContext(Dispatchers.IO) {
+                    try { router.unfreeze(pkg, userId) }
+                    catch (e: Exception) { com.sqappsfreezer.engine.FreezeResult(false, e.message ?: "error") }
+                }
+                if (result.success) ok++
+                db.appDao().get(pkg)?.let { e ->
+                    db.appDao().update(e.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
+                }
+                db.logDao().insert(
+                    FreezeLog(
+                        packageName = pkg, action = "UNFREEZE", level = profile.freezeLevel,
+                        engine = "PROFILE", trigger = "PROFILE", success = result.success, message = result.message
+                    )
+                )
+            }
+            Haptics.done(getApplication())
+            ActionsNotifier.result(
+                getApplication(), 2102, "Profile thawed",
+                "Unfroze $ok of ${targets.size} app(s) — '${profile.name}'"
+            )
+            _state.value = _state.value.copy(
+                busyProfileId = null, message = "Profile '${profile.name}': $ok/${targets.size} thawed"
+            )
         }
     }
 
     fun deleteProfile(profileId: Long) {
         viewModelScope.launch {
             profileRepo.delete(profileId)
-            _state.value = _state.value.copy(message = "Profile deleted")
+            val wasActive = _state.value.activeProfileId == profileId
+            if (wasActive) persistActiveProfile(null)
+            _state.value = _state.value.copy(
+                activeProfileId = if (wasActive) null else _state.value.activeProfileId,
+                message = "Profile deleted"
+            )
         }
     }
 

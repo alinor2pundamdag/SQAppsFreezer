@@ -286,7 +286,9 @@ class MainActivity : ComponentActivity() {
                                 2 -> ProfilesScreen(
                                     state = state,
                                     onCreate = vm::createProfile,
+                                    onUpdate = vm::updateProfile,
                                     onApply = vm::applyProfile,
+                                    onThaw = vm::thawProfile,
                                     onDelete = vm::deleteProfile,
                                     onExport = vm::exportProfile,
                                     onImport = vm::importProfileJson

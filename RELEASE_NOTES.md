@@ -1,36 +1,30 @@
-# SQAppsFreezer v1.3.25 🧊
+# SQAppsFreezer v1.3.26 🧊
 
-First official public release — **GPL-3.0**. Freeze background apps to save RAM,
-CPU and battery, **with no root** (powered by Shizuku).
+**Profiles v2** — the Profiles tab is now a complete system, not a stub.
 
-## ✨ Highlights
-- 🧊 **Real freeze, no root** — durable, Shizuku-powered.
-- 🎚️ **Levels L1 → L4** (L4 = uninstall for current user, double-confirmed).
-- 🚀 **Freeze All / Unfreeze All** with haptics + result notification.
-- 👥 **Profiles** (JSON import/export) and ⏰ **Schedules**.
-- 🤖 **Zombie Detector** — finds real background RAM hogs.
-- 📊 **Live RAM monitor** with per-app breakdown.
-- 👯 **Clone / dual-app aware** (per Android user).
-- 🎨 **Glassy premium UI**, themes, and a **live animated backdrop**.
-- 🧑‍🏫 **AI Live Demo** that walks you through everything.
-- 🪶 **Tiny**: ~3.3 MB (R8-shrunk). 100% offline — **no INTERNET permission**.
+## 🆕 Profiles v2
+- 📋 **App picker** with search + filters (All / Frozen / Selected) — build a
+  profile from *any* apps, not just already-frozen ones.
+- ✏️ **Edit / rename** a profile — change its name, level, or members anytime.
+- 🔥 **Thaw a profile** — unfreeze every app in it in one tap.
+- ✅ **Accurate Apply** — waits for every app, reports the real success count,
+  with a notification + haptic when done.
+- 🗑️ **Delete confirmation** — no more accidental deletes.
+- 📤 **Copy JSON · Share · Export to file**, and **Import** from paste or a file.
+- 📌 Persisted active profile, an empty state, and per-profile schedule count.
 
 ## 📲 Install
-1. Download `SQAppsFreezer-v1.3.25.apk` below.
+1. Download `SQAppsFreezer-v1.3.26.apk` below.
 2. Install and start **[Shizuku](https://shizuku.rikka.app/)**.
-3. Open the app → **Setup & Permissions** → grant Shizuku, battery exemption,
-   notifications and Usage Access.
+3. Open **Setup & Permissions** → Shizuku, battery exemption, notifications,
+   Usage Access.
 
-Requires **Android 10 (API 29)+**. Universal APK
-(arm64-v8a, armeabi-v7a, x86, x86_64).
+Requires **Android 10 (API 29)+**. Universal APK.
 
-## 🔐 Verify the download
+## 🔐 Verify
 ```
-SHA-256: 02f64323b9f33f17582ea22dcd692cc55c60a58698596626148a4e43527eccd9
+SHA-256: 59ce7f4d6d23930e08787ab93427a7f5d260e0efd8cc37e42cb93d56d3a6190e
 ```
-
-## 🧾 Notes
-- Signed with APK Signature Scheme **v3**.
-- Accessibility Service is an **optional** fallback engine (Shizuku is best).
+Signed with APK Signature Scheme **v3**.
 
 Full details: [CHANGELOG.md](CHANGELOG.md) · [PRIVACY.md](PRIVACY.md)

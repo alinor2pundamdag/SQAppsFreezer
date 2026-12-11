@@ -1,0 +1,1 @@
+Profiles v2: full app picker (search + filters), edit/rename, thaw a profile, accurate apply with real success count, delete confirmation, copy/share/export/import (paste + file), persisted active profile, empty state, schedule count.
