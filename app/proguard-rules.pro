@@ -26,3 +26,10 @@
 -keep class com.sqappsfreezer.SQApplication { *; }
 -keep class com.sqappsfreezer.watchdog.** { *; }
 -keep class com.sqappsfreezer.engine.FreezeAccessibilityService { *; }
+
+# ---- Data enums persisted by name/code ----
+# AppEntry.engine stores EngineType.name; FreezeLevel is stored by code but
+# keep its members so R8 renaming can never break stored values.
+-keepclassmembers enum com.sqappsfreezer.data.FreezeLevel { *; }
+-keepclassmembers enum com.sqappsfreezer.data.EngineType { *; }
+-keep class com.sqappsfreezer.data.** { *; }

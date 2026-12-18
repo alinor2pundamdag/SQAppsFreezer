@@ -22,6 +22,7 @@ class BootReceiver : BroadcastReceiver() {
         } catch (e: Exception) { }
         // Starting an FGS from BOOT_COMPLETED is restricted on Android 12+; never crash here.
         try { WatchdogService.start(context) } catch (e: Exception) { }
+        val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val db = SQDatabase.get(context)
@@ -33,15 +34,22 @@ class BootReceiver : BroadcastReceiver() {
                 val db = SQDatabase.get(context)
                 val router = EngineRouter(context)
                 // One-shot read — never collect an infinite Room Flow here.
-                db.appDao().observeFrozen().first().forEach { app ->
-                    // L1 Throttle is not a durable disable; don't flip its state.
-                    if (app.freezeLevel == com.sqappsfreezer.data.FreezeLevel.THROTTLE.code) return@forEach
-                    val actuallyFrozen = router.isFrozen(app.effectivePackage(), app.userId)
-                    if (actuallyFrozen != app.isFrozen) {
-                        db.appDao().upsert(app.copy(isFrozen = actuallyFrozen))
+                // Only reconcile when Shizuku can actually verify (its
+                // isFrozen is the PackageManager verdict); without it the
+                // Accessibility verdict is always "false" and would flip
+                // every frozen app to unfrozen in the DB.
+                val shizukuOk = try { com.sqappsfreezer.engine.ShizukuEngine(context).isAvailable() } catch (e: Exception) { false }
+                if (shizukuOk) {
+                    db.appDao().observeFrozen().first().forEach { app ->
+                        // L1 Throttle is not a durable disable; don't flip its state.
+                        if (app.freezeLevel == com.sqappsfreezer.data.FreezeLevel.THROTTLE.code) return@forEach
+                        val actuallyFrozen = router.isFrozen(app.effectivePackage(), app.userId)
+                        if (actuallyFrozen != app.isFrozen) {
+                            db.appDao().upsert(app.copy(isFrozen = actuallyFrozen))
+                        }
                     }
                 }
-            } catch (e: Exception) { }
+            } catch (e: Exception) { } finally { pending.finish() }
         }
     }
 }
@@ -50,12 +58,13 @@ class BootReceiver : BroadcastReceiver() {
 class PanicReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != WatchdogService.ACTION_PANIC_UNFREEZE) return
+        val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val db = SQDatabase.get(context)
                 val router = EngineRouter(context)
                 db.appDao().observeFrozen().first().forEach { app ->
-                    val result = router.unfreeze(app.packageName)
+                    val result = router.unfreeze(app.effectivePackage(), app.userId)
                     db.appDao().upsert(app.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
                     db.logDao().insert(
                         com.sqappsfreezer.data.FreezeLog(
@@ -69,7 +78,7 @@ class PanicReceiver : BroadcastReceiver() {
                         )
                     )
                 }
-            } catch (e: Exception) { }
+            } catch (e: Exception) { } finally { pending.finish() }
         }
     }
 }

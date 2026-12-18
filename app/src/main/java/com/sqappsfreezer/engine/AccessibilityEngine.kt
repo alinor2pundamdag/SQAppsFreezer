@@ -42,7 +42,7 @@ class AccessibilityEngine(private val context: Context) : FreezeEngine {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            val tapped = service.tapForceStop(timeoutMs = 4000)
+            val tapped = service.tapForceStop(packageName, timeoutMs = 4000)
             if (tapped) {
                 FreezeResult(true, "Force-stopped (not durable — use Shizuku for L3)", level)
             } else {
@@ -52,14 +52,18 @@ class AccessibilityEngine(private val context: Context) : FreezeEngine {
 
     override suspend fun unfreeze(packageName: String, userId: Int): FreezeResult =
         withContext(Dispatchers.IO) {
-            // Force-stopped apps revive on next manual launch; nothing to undo here.
-            FreezeResult(true, "Nothing to undo — app revives on next launch")
+            // This engine can only force-stop; it CANNOT undo a durable
+            // disable. Reporting success here would mask a failed Shizuku
+            // unfreeze and corrupt DB state — so report failure honestly.
+            FreezeResult(false, "Accessibility cannot unfreeze a disabled app — enable Shizuku")
         }
 
     override suspend fun isFrozen(packageName: String, userId: Int): Boolean =
         withContext(Dispatchers.IO) {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            am.runningAppProcesses.none { it.processName == packageName }
+            // runningAppProcesses only lists OUR OWN processes on modern
+            // Android, so "not running" proves nothing. Report "not frozen"
+            // (unknown) instead of corrupting DB state with a false verdict.
+            false
         }
 }
 
@@ -87,7 +91,13 @@ class FreezeAccessibilityService : AccessibilityService() {
     fun tapByText(label: String, timeoutMs: Long = 3000): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val root = rootInActiveWindow ?: continue
+            val root = rootInActiveWindow
+            if (root == null) {
+                // Sleep before retrying — otherwise this busy-spins for the
+                // whole timeout when no window is available.
+                Thread.sleep(150)
+                continue
+            }
             val found = findClickable(root, label)
             if (found != null) {
                 val ok = found.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
@@ -98,10 +108,39 @@ class FreezeAccessibilityService : AccessibilityService() {
         return false
     }
 
-    fun tapForceStop(timeoutMs: Long = 4000): Boolean {
+    fun tapForceStop(packageName: String, timeoutMs: Long = 4000): Boolean {
+        // Only ever tap inside the system Settings app-info screen for THIS
+        // package — never blindly tap whatever window is in front. The
+        // Settings window may not be in front yet right after startActivity,
+        // so poll the window package inside the retry loop instead of
+        // checking once up front (a one-shot check always saw our own
+        // window and bailed instantly, leaving App Info open).
+        val settingsPkgs = setOf(
+            "com.android.settings",
+            "com.hihonor.android.settings",
+            "com.huawei.android.settings",
+            "com.miui.securitycenter",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.vivo.permissionmanager",
+            "com.samsung.android.lool"
+        )
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var inSettings = false
+        while (System.currentTimeMillis() < deadline) {
+            val windowPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+            if (windowPkg.isEmpty() || windowPkg in settingsPkgs) {
+                inSettings = true
+                break
+            }
+            Thread.sleep(150)
+        }
+        if (!inSettings) return false
         if (!tapByText("Force stop", timeoutMs)) return false
-        // OEM confirmation dialog ("Force stop?" -> OK / Force stop)
+        // OEM confirmation dialog ("Force stop?" -> OK / Force stop). Some
+        // OEMs force-stop immediately without a dialog — that is also fine.
         tapByText("OK", 1500)
+        tapByText("Force stop", 800)
         return true
     }
 

@@ -2,6 +2,7 @@ package com.sqappsfreezer.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,9 +23,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.net.Uri
 
 /** Small coloured info line: a bullet + label + body. */
 @Composable
@@ -169,8 +173,54 @@ fun AboutScreen(onBack: () -> Unit) {
             GlassCard {
                 InfoLine("›", NeonCyan, null, "Kotlin + Jetpack Compose (Material 3), Room, coroutines / Flow.", 12)
                 InfoLine("›", NeonAqua, null, "Shizuku API 13.1.5 (provider + binder), shell via reflected newProcess.", 12)
-                InfoLine("›", NeonPink, null, "minSdk 29 · compileSdk / targetSdk 35 · signed release (v2), sideload only.", 12)
+                InfoLine("›", NeonPink, null, "minSdk 29 · compileSdk / targetSdk 35 · signed release (v3 scheme), sideload only.", 12)
                 InfoLine("›", NeonGold, null, "No Play Store distribution — install the APK directly and update with the same key.", 12)
+            }
+        }
+
+        item { GradientTitle("WHAT'S NEW", fontSize = 15.sp) }
+        item {
+            GlassCard {
+                Text(
+                    "v${com.sqappsfreezer.BuildConfig.VERSION_NAME} — Clones & Speed",
+                    color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                InfoLine("✓", NeonGreen, null, "Clone apps (Dual Apps / App Twin) are now saved — the Thaw button appears after freezing and survives restarts.", 11)
+                InfoLine("✓", NeonGreen, null, "Clone scan is ~10× faster (2 queries per user instead of one per app).", 11)
+                InfoLine("✓", NeonGreen, null, "Freeze All / Unfreeze All run 4 apps in parallel — much faster on big lists.", 11)
+                InfoLine("✓", NeonGreen, null, "Security: shell command injection blocked; failed unfreezes no longer masked as success; shell deadlock fixed.", 11)
+                InfoLine("✓", NeonGreen, null, "Safety: scanning or integrity-check with Shizuku offline can no longer wipe your frozen state; L4-frozen apps are never pruned.", 11)
+                InfoLine("✓", NeonGreen, null, "Privacy: cloud backup / device transfer of the database and crash log is blocked.", 11)
+            }
+        }
+
+        item { GradientTitle("DOWNLOAD & UPDATES", fontSize = 15.sp) }
+        item {
+            val ctx = LocalContext.current
+            val repoUrl = "https://github.com/alinor2pundamdag/SQAppsFreezer"
+            GlassCard {
+                Text(
+                    "Official releases are published on GitHub — always download from here:",
+                    color = TextPrimary, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    repoUrl,
+                    color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            try {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)))
+                            } catch (e: Exception) { }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                InfoLine("›", NeonAqua, "Releases page", "$repoUrl/releases — every version ships as a signed APK with its SHA-256 checksum.", 11)
+                InfoLine("›", NeonAqua, "Update safely", "Install the new APK over the old one — updates are signed with the same key, so your data and freezes stay intact.", 11)
+                InfoLine("›", NeonGold, "Verify", "Compare the APK's SHA-256 with the one published on the release page before installing.", 11)
             }
         }
 

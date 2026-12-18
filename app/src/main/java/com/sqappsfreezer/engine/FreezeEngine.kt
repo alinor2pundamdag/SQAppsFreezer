@@ -28,6 +28,21 @@ interface FreezeEngine {
 }
 
 /**
+ * Package-name validation + shell quoting. Package names come from the package
+ * manager (safe) but ALSO from imported profile JSON (untrusted) — they are
+ * interpolated into `sh -c` commands, so anything that is not a plain dotted
+ * package name must be rejected before it reaches the shell.
+ */
+object PackageNames {
+    private val REGEX = Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$")
+
+    fun isValid(pkg: String): Boolean = REGEX.matches(pkg)
+
+    /** Single-quote for POSIX sh; embedded quotes are escaped. */
+    fun quote(pkg: String): String = "'" + pkg.replace("'", "'\\''") + "'"
+}
+
+/**
  * Critical packages that must NEVER be frozen. Freezing these can brick the device or
  * break the freeze engine itself — the #1 cause of "the app freezes itself / force-stops".
  */

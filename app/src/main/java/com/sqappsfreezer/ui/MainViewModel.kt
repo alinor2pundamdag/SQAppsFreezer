@@ -16,11 +16,16 @@ import com.sqappsfreezer.engine.EngineRouter
 import com.sqappsfreezer.notify.ActionsNotifier
 import com.sqappsfreezer.util.Haptics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 data class UiState(
@@ -69,6 +74,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    private var binderReceivedListener: rikka.shizuku.Shizuku.OnBinderReceivedListener? = null
+    private var binderDeadListener: rikka.shizuku.Shizuku.OnBinderDeadListener? = null
+    private var ramDetailJob: kotlinx.coroutines.Job? = null
+
     init {
         viewModelScope.launch {
             val caps = withContext(Dispatchers.IO) {
@@ -88,6 +97,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             } catch (e: Exception) { /* DB failure must not crash the app */ }
+        }
+        viewModelScope.launch {
+            try {
+                // Clone rows are persisted in the DB, so this flow reacts to
+                // every freeze/unfreeze — the Thaw/Freeze button always shows
+                // the true state, and it survives app restarts.
+                db.appDao().observeClones().collect { clones ->
+                    _state.value = _state.value.copy(cloneApps = clones)
+                }
+            } catch (e: Exception) { }
         }
         viewModelScope.launch {
             try {
@@ -111,18 +130,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) { }
         }
         // Shizuku binder lifecycle: auto-refresh status when Shizuku connects or dies.
+        // Keep references so onCleared() can remove them (no static VM leak).
+        binderReceivedListener = rikka.shizuku.Shizuku.OnBinderReceivedListener {
+            refreshSetupStatus(); refreshEngineStatus()
+        }
+        binderDeadListener = rikka.shizuku.Shizuku.OnBinderDeadListener {
+            refreshSetupStatus(); refreshEngineStatus()
+        }
         try {
-            rikka.shizuku.Shizuku.addBinderReceivedListener {
-                refreshSetupStatus(); refreshEngineStatus()
-            }
-            rikka.shizuku.Shizuku.addBinderDeadListener {
-                refreshSetupStatus(); refreshEngineStatus()
-            }
+            binderReceivedListener?.let { rikka.shizuku.Shizuku.addBinderReceivedListener(it) }
+            binderDeadListener?.let { rikka.shizuku.Shizuku.addBinderDeadListener(it) }
         } catch (e: Exception) { }
         _state.value = _state.value.copy(
             activeProfileId = profilePrefs.getLong("active_profile_id", -1L).takeIf { it > 0L }
         )
         refreshSetupStatus()
+    }
+
+    override fun onCleared() {
+        try { binderReceivedListener?.let { rikka.shizuku.Shizuku.removeBinderReceivedListener(it) } } catch (e: Exception) { }
+        try { binderDeadListener?.let { rikka.shizuku.Shizuku.removeBinderDeadListener(it) } } catch (e: Exception) { }
+        ramJob?.cancel()
+        ramDetailJob?.cancel()
+        super.onCleared()
     }
 
     // ---- Setup / permissions ----
@@ -226,9 +256,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun runIntegrityCheck() {
         viewModelScope.launch {
+            // Guard: with Shizuku offline, EngineRouter.isFrozen reports
+            // "not frozen" for everything — checking would flip every frozen
+            // row to unfrozen in the DB. Refuse instead.
+            val shizukuLive = withContext(Dispatchers.IO) {
+                try { com.sqappsfreezer.engine.ShizukuEngine(getApplication()).isAvailable() } catch (e: Exception) { false }
+            }
+            if (!shizukuLive) {
+                _state.value = _state.value.copy(message = "Integrity check needs Shizuku — start Shizuku first")
+                return@launch
+            }
             val apps = _state.value.apps
             var drift = 0
             apps.forEach { app ->
+                // Skip clone rows: their disable-state persists per user and checking
+                // each would cost one shell call per clone at startup.
+                if (app.isClone) return@forEach
                 val actual = withContext(Dispatchers.IO) { router.isFrozen(app.effectivePackage(), app.userId) }
                 if (actual != app.isFrozen) {
                     db.appDao().update(app.copy(isFrozen = actual))
@@ -321,8 +364,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 db.appDao().get(pkg)?.let { e ->
                     db.appDao().update(
                         e.copy(
-                            isFrozen = result.success,
-                            freezeLevel = level.code,
+                            // Only flip frozen state on success — a failed
+                            // re-freeze must not mark a frozen app unfrozen.
+                            isFrozen = if (result.success) true else e.isFrozen,
+                            freezeLevel = if (result.success) level.code else e.freezeLevel,
                             lastFrozenTime = if (result.success) System.currentTimeMillis() else e.lastFrozenTime,
                             lastActionTime = System.currentTimeMillis(),
                             profileId = if (result.success) profileId else e.profileId
@@ -389,6 +434,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteProfile(profileId: Long) {
         viewModelScope.launch {
+            // Cascade: remove schedules that use this profile (and cancel
+            // their alarms) and clear AppEntry.profileId — otherwise orphan
+            // schedules fire forever and apps keep a dangling profile ref.
+            val orphanSchedules = db.scheduleDao().getByProfile(profileId)
+            orphanSchedules.forEach { s ->
+                try { com.sqappsfreezer.watchdog.ScheduleAlarmScheduler.cancel(getApplication(), s.id) } catch (e: Exception) { }
+            }
+            db.scheduleDao().deleteByProfile(profileId)
+            db.appDao().clearProfileId(profileId)
             profileRepo.delete(profileId)
             val wasActive = _state.value.activeProfileId == profileId
             if (wasActive) persistActiveProfile(null)
@@ -451,6 +505,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             // IGNORE keeps existing freezeLevel / isException / frozen state on re-scan.
             db.appDao().insertIgnore(installed)
+            // Prune rows whose apps were uninstalled so Freeze-All never
+            // targets ghosts. Clone rows use synthetic keys (pkg@u999) that
+            // never appear in the installed set — exclude them from pruning.
+            // (Mutable-field refresh for existing rows is NOT done here;
+            // insertIgnore keeps the stored row as-is.)
+            val installedPkgs = installed.map { it.packageName }.toSet()
+            // L4 Nuclear freezes by uninstalling for user 0 — the package is
+            // legitimately absent from the installed list. Never prune those
+            // rows or the app can never be unfrozen from here.
+            val nuclearFrozen = try {
+                db.appDao().allPackageNames().filter { pkg ->
+                    db.appDao().get(pkg)?.let { it.isFrozen && it.freezeLevel == FreezeLevel.NUCLEAR.code } == true
+                }.toSet()
+            } catch (e: Exception) { emptySet<String>() }
+            val stale = try {
+                db.appDao().allPackageNames().filter { it !in installedPkgs && !it.contains('@') && it !in nuclearFrozen }
+            } catch (e: Exception) { emptyList() }
+            stale.forEach { db.appDao().delete(it) }
+            // Prune old freeze logs so the DB does not grow without bound.
+            try {
+                val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+                db.logDao().pruneOlderThan(cutoff)
+            } catch (e: Exception) { }
             } catch (e: Exception) {
                 // Never let a package-manager hiccup crash the app.
             }
@@ -463,35 +540,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Haptics.tick(getApplication())
         viewModelScope.launch {
             val targets = _state.value.apps.filter {
-                !it.isSystem && !it.isBlocked && !it.isException && !it.isFrozen
+                !it.isSystem && !it.isBlocked && !it.isException && !it.isFrozen && !it.isClone
             }
             _state.value = _state.value.copy(message = "Freeze-all: ${targets.size} apps…")
-            var ok = 0
-            targets.forEach { app ->
-                val result = withContext(Dispatchers.IO) { router.freeze(app.effectivePackage(), level, app.userId) }
-                if (result.success) ok++
-                db.appDao().get(app.packageName)?.let { e ->
-                    db.appDao().update(
-                        e.copy(
-                            isFrozen = result.success,
-                            freezeLevel = level.code,
-                            lastFrozenTime = if (result.success) System.currentTimeMillis() else e.lastFrozenTime,
-                            lastActionTime = System.currentTimeMillis()
-                        )
-                    )
-                }
-                db.logDao().insert(
-                    FreezeLog(
-                        packageName = app.packageName,
-                        action = "FREEZE",
-                        level = level.code,
-                        engine = "ROUTER",
-                        trigger = "BULK",
-                        success = result.success,
-                        message = result.message
-                    )
-                )
+            // Parallel with a 4-permit semaphore: 4 concurrent Shizuku shell calls.
+            val sem = kotlinx.coroutines.sync.Semaphore(4)
+            val results = kotlinx.coroutines.coroutineScope {
+                targets.map { app ->
+                    async {
+                        sem.withPermit {
+                            // One failing app must never cancel the whole batch.
+                            runCatching {
+                                val result = withContext(Dispatchers.IO) { router.freeze(app.effectivePackage(), level, app.userId) }
+                            db.appDao().get(app.packageName)?.let { e ->
+                                db.appDao().update(
+                                    e.copy(
+                                        isFrozen = if (result.success) true else e.isFrozen,
+                                        freezeLevel = if (result.success) level.code else e.freezeLevel,
+                                        lastFrozenTime = if (result.success) System.currentTimeMillis() else e.lastFrozenTime,
+                                        lastActionTime = System.currentTimeMillis()
+                                    )
+                                )
+                            }
+                            db.logDao().insert(
+                                FreezeLog(
+                                    packageName = app.packageName,
+                                    action = "FREEZE",
+                                    level = level.code,
+                                    engine = "ROUTER",
+                                    trigger = "BULK",
+                                    success = result.success,
+                                    message = result.message
+                                )
+                            )
+                                result.success
+                            }.getOrDefault(false)
+                        }
+                    }
+                }.awaitAll()
             }
+            val ok = results.count { it }
             Haptics.done(getApplication())
             ActionsNotifier.result(
                 getApplication(), ActionsNotifier.ID_FREEZE_ALL,
@@ -508,25 +596,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val targets = _state.value.apps.filter { it.isFrozen }
             _state.value = _state.value.copy(message = "Unfreeze-all: ${targets.size} apps…")
-            var ok = 0
-            targets.forEach { app ->
-                val result = withContext(Dispatchers.IO) { router.unfreeze(app.effectivePackage(), app.userId) }
-                if (result.success) ok++
-                db.appDao().get(app.packageName)?.let { e ->
-                    db.appDao().update(e.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
-                }
-                db.logDao().insert(
-                    FreezeLog(
-                        packageName = app.packageName,
-                        action = "UNFREEZE",
-                        level = app.freezeLevel,
-                        engine = "ROUTER",
-                        trigger = "BULK",
-                        success = result.success,
-                        message = result.message
-                    )
-                )
+            // Parallel with a 4-permit semaphore: 4 concurrent Shizuku shell calls.
+            val sem = kotlinx.coroutines.sync.Semaphore(4)
+            val results = kotlinx.coroutines.coroutineScope {
+                targets.map { app ->
+                    async {
+                        sem.withPermit {
+                            // One failing app must never cancel the whole batch.
+                            runCatching {
+                                val result = withContext(Dispatchers.IO) { router.unfreeze(app.effectivePackage(), app.userId) }
+                            db.appDao().get(app.packageName)?.let { e ->
+                                db.appDao().update(e.copy(isFrozen = !result.success, lastActionTime = System.currentTimeMillis()))
+                            }
+                            db.logDao().insert(
+                                FreezeLog(
+                                    packageName = app.packageName,
+                                    action = "UNFREEZE",
+                                    level = app.freezeLevel,
+                                    engine = "ROUTER",
+                                    trigger = "BULK",
+                                    success = result.success,
+                                    message = result.message
+                                )
+                            )
+                                result.success
+                            }.getOrDefault(false)
+                        }
+                    }
+                }.awaitAll()
             }
+            val ok = results.count { it }
             Haptics.done(getApplication())
             ActionsNotifier.result(
                 getApplication(), ActionsNotifier.ID_UNFREEZE_ALL,
@@ -553,24 +652,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun scanClones() {
         viewModelScope.launch {
             _state.value = _state.value.copy(message = "Scanning clones…")
-            val found = withContext(Dispatchers.IO) {
+            val shizukuLive = withContext(Dispatchers.IO) {
+                try { com.sqappsfreezer.engine.ShizukuEngine(getApplication()).isAvailable() } catch (e: Exception) { false }
+            }
+            val found = if (shizukuLive) withContext(Dispatchers.IO) {
                 try { com.sqappsfreezer.engine.CloneScanner.detect(getApplication()) } catch (e: Exception) { emptyList() }
-            }
+            } else emptyList()
             val pm = getApplication<Application>().packageManager
-            val entries = found.map { c ->
+            val scanned = mutableSetOf<String>()
+            for (c in found) {
+                val key = "${c.pkg}@u${c.userId}"
+                scanned.add(key)
                 val label = try { pm.getApplicationLabel(pm.getApplicationInfo(c.pkg, 0)).toString() } catch (e: Exception) { c.pkg }
-                AppEntry(
-                    packageName = "${c.pkg}@u${c.userId}",
-                    appName = "$label (${c.userName})",
-                    realPackage = c.pkg,
-                    userId = c.userId,
-                    isClone = true,
-                    hasLauncher = true
-                )
+                val existing = db.appDao().get(key)
+                val row = if (existing != null) {
+                    // Keep user state (isFrozen/freezeLevel/isException); refresh display fields.
+                    existing.copy(
+                        appName = "$label (${c.userName})",
+                        realPackage = c.pkg,
+                        userId = c.userId,
+                        isClone = true,
+                        hasLauncher = true
+                    )
+                } else {
+                    AppEntry(
+                        packageName = key,
+                        appName = "$label (${c.userName})",
+                        realPackage = c.pkg,
+                        userId = c.userId,
+                        isClone = true,
+                        hasLauncher = true,
+                        isFrozen = c.frozen,
+                        freezeLevel = FreezeLevel.HARD_FREEZE.code
+                    )
+                }
+                db.appDao().upsert(row)
             }
+            // Prune clone rows that no longer exist on the device.
+            // Only prune when Shizuku was live — an offline scan must never
+            // wipe persisted clone rows (incl. their frozen state).
+            // NUCLEAR-frozen clones are kept: they are uninstalled-for-user,
+            // so a normal package listing cannot see them.
+            if (shizukuLive) {
+                db.appDao().cloneRows()
+                    .filter { it.packageName !in scanned && it.freezeLevel != FreezeLevel.NUCLEAR.code }
+                    .forEach { db.appDao().delete(it.packageName) }
+            }
+            // cloneApps refreshes reactively via observeClones collector.
             _state.value = _state.value.copy(
-                cloneApps = entries,
-                message = if (entries.isEmpty()) "No clones found (needs Shizuku)" else "Found ${entries.size} clone(s)"
+                message = when {
+                    found.isNotEmpty() -> "Found ${found.size} clone(s)"
+                    !shizukuLive -> "No clones found — Shizuku is OFFLINE (start Shizuku, then scan again)"
+                    else -> "No clones found — this device has no dual apps / second user"
+                }
             )
         }
     }
@@ -578,8 +712,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- RAM detail (per-app PSS) ----
 
     fun refreshRamDetail() {
+        // Single-flight: cancel any in-flight scan so slow dumpsys calls
+        // cannot pile up and write results out of order.
+        ramDetailJob?.cancel()
         val app = getApplication<Application>()
-        viewModelScope.launch {
+        ramDetailJob = viewModelScope.launch {
             val res: List<com.sqappsfreezer.ui.RamAppEntry> = withContext(Dispatchers.IO) {
                 try {
                     val pm = app.packageManager
@@ -695,14 +832,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun freeze(pkg: String, level: FreezeLevel, userId: Int = 0) {
         viewModelScope.launch {
-            _state.value = _state.value.copy(busyPackage = pkg, message = null)
+            // Clone rows are keyed "pkg@uN" in the DB; user-0 rows use the bare package.
+            val rowKey = if (userId != 0) "${pkg}@u${userId}" else pkg
+            _state.value = _state.value.copy(busyPackage = rowKey, message = null)
             val result = withContext(Dispatchers.IO) { router.freeze(pkg, level, userId) }
-            val entry = db.appDao().get(pkg)
+            val entry = db.appDao().get(rowKey)
             if (entry != null) {
                 db.appDao().update(
                     entry.copy(
-                        isFrozen = result.success,
-                        freezeLevel = level.code,
+                        isFrozen = if (result.success) true else entry.isFrozen,
+                        freezeLevel = if (result.success) level.code else entry.freezeLevel,
                         lastFrozenTime = if (result.success) System.currentTimeMillis() else entry.lastFrozenTime,
                         lastActionTime = System.currentTimeMillis()
                     )
@@ -729,9 +868,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun unfreeze(pkg: String, userId: Int = 0) {
         viewModelScope.launch {
-            _state.value = _state.value.copy(busyPackage = pkg, message = null)
+            // Clone rows are keyed "pkg@uN" in the DB; user-0 rows use the bare package.
+            val rowKey = if (userId != 0) "${pkg}@u${userId}" else pkg
+            _state.value = _state.value.copy(busyPackage = rowKey, message = null)
             val result = withContext(Dispatchers.IO) { router.unfreeze(pkg, userId) }
-            val entry = db.appDao().get(pkg)
+            val entry = db.appDao().get(rowKey)
             if (entry != null) {
                 db.appDao().update(
                     entry.copy(

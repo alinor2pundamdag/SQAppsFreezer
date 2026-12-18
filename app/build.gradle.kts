@@ -12,6 +12,13 @@ val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties()
 if (keystorePropsFile.exists()) {
     keystoreProps.load(FileInputStream(keystorePropsFile))
+    // Fail fast with a clear message instead of a cryptic `as String` cast
+    // crash or a silently-unsigned release build.
+    val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    val missing = required.filter { keystoreProps.getProperty(it).isNullOrBlank() }
+    if (missing.isNotEmpty()) {
+        throw GradleException("keystore.properties is missing/incomplete: ${missing.joinToString()}. Release signing would fail.")
+    }
 }
 
 android {
@@ -22,8 +29,8 @@ android {
         applicationId = "com.sqappsfreezer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 31
-        versionName = "1.3.27__BANNERISM__"
+        versionCode = 34
+        versionName = "1.3.30__BANNERISM__"
     }
 
     signingConfigs {
@@ -34,7 +41,9 @@ android {
                 keyAlias = keystoreProps["keyAlias"] as String
                 keyPassword = keystoreProps["keyPassword"] as String
             }
-            enableV1Signing = true
+            // V1 signing is unnecessary at minSdk 29 and only adds attack
+            // surface (Janus). V2/V3 are present.
+            enableV1Signing = false
             enableV2Signing = true
             enableV3Signing = true
         }
@@ -62,6 +71,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    // Room schema export (exportSchema=true) — commit app/schemas so future
+    // migrations can be written instead of wiping user data.
+    ksp {
+        arg("room.schemaLocation", "$projectDir/schemas")
     }
 }
 

@@ -253,6 +253,18 @@ fun HelpScreen(onOpenDemo: () -> Unit = {}) {
                     "Freeze smart: keep messaging, alarms, banking and accessibility-critical apps in the exception list, and use L3 for everything else.",
                     color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp
                 )
+                Spacer(Modifier.height(6.dp))
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val repoUrl = "https://github.com/alinor2pundamdag/SQAppsFreezer"
+                Text(
+                    "⬇ Updates & downloads: $repoUrl/releases",
+                    color = NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        try {
+                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("$repoUrl/releases")))
+                        } catch (e: Exception) { }
+                    }
+                )
             }
         }
 

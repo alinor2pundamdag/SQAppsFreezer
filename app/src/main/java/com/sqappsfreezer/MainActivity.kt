@@ -65,9 +65,15 @@ class SQApplication : Application() {
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             val entry = "\n=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} ===\n" +
                 e.stackTraceToString() + "\n"
-            try { java.io.File(filesDir, "crash.log").appendText(entry) } catch (ignored: Exception) { }
+            // Internal storage only (never external — other apps/USB could
+            // read it), rotated so a crash loop cannot fill the disk.
             try {
-                getExternalFilesDir(null)?.let { java.io.File(it, "crash.log").appendText(entry) }
+                val f = java.io.File(filesDir, "crash.log")
+                if (f.exists() && f.length() > 256 * 1024) {
+                    val bak = java.io.File(filesDir, "crash.log.bak")
+                    try { f.renameTo(bak) } catch (ignored: Exception) { }
+                }
+                f.appendText(entry)
             } catch (ignored: Exception) { }
             previous?.uncaughtException(t, e)
         }

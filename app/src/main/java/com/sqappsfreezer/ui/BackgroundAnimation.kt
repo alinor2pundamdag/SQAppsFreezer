@@ -36,7 +36,11 @@ fun BackgroundAnimation(modifier: Modifier = Modifier, opacity: Float = 0.92f) {
             WebView(ctx).apply {
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                settings.allowFileAccess = true
+                // sqaf.html is pure CSS animation — no JS, no file-URL access
+                // beyond the bundled asset itself.
+                settings.javaScriptEnabled = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false

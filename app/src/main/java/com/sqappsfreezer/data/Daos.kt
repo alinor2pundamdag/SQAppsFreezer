@@ -18,6 +18,12 @@ interface AppDao {
     @Query("SELECT * FROM apps WHERE isFrozen = 1")
     fun observeFrozen(): Flow<List<AppEntry>>
 
+    @Query("SELECT * FROM apps WHERE isClone = 1 ORDER BY appName ASC")
+    fun observeClones(): Flow<List<AppEntry>>
+
+    @Query("SELECT * FROM apps WHERE isClone = 1")
+    suspend fun cloneRows(): List<AppEntry>
+
     @Query("SELECT COUNT(*) FROM apps WHERE isFrozen = 1")
     fun observeFrozenCount(): Flow<Int>
 
@@ -36,6 +42,12 @@ interface AppDao {
 
     @Query("DELETE FROM apps WHERE packageName = :pkg")
     suspend fun delete(pkg: String)
+
+    @Query("SELECT packageName FROM apps")
+    suspend fun allPackageNames(): List<String>
+
+    @Query("UPDATE apps SET profileId = NULL WHERE profileId = :profileId")
+    suspend fun clearProfileId(profileId: Long)
 }
 
 @Dao
@@ -87,6 +99,12 @@ interface ScheduleDao {
 
     @Query("DELETE FROM schedules WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM schedules WHERE profileId = :profileId")
+    suspend fun getByProfile(profileId: Long): List<Schedule>
+
+    @Query("DELETE FROM schedules WHERE profileId = :profileId")
+    suspend fun deleteByProfile(profileId: Long)
 }
 
 @Dao

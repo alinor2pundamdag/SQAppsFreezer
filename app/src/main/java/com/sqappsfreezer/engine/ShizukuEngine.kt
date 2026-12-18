@@ -6,8 +6,6 @@ import com.sqappsfreezer.data.FreezeLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 /**
  * Primary engine: runs shell commands through the Shizuku binder (UID 2000).
@@ -50,6 +48,9 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
 
     override suspend fun freeze(packageName: String, level: FreezeLevel, userId: Int): FreezeResult =
         withContext(Dispatchers.IO) {
+            if (!PackageNames.isValid(packageName) || userId < 0) {
+                return@withContext FreezeResult(false, "Invalid package name", level)
+            }
             if (Blocklist.isProtected(context, packageName)) {
                 return@withContext FreezeResult(false, "Protected: critical app — not frozen", level)
             }
@@ -57,11 +58,12 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
                 return@withContext FreezeResult(false, "Shizuku unavailable", level)
             }
             val u = userId
+            val q = PackageNames.quote(packageName)
             val cmd = when (level) {
-                FreezeLevel.THROTTLE -> "am set-inactive $packageName true"
-                FreezeLevel.SUSPEND -> "am force-stop --user $u $packageName"
-                FreezeLevel.HARD_FREEZE -> "am force-stop --user $u $packageName; pm disable-user --user $u $packageName"
-                FreezeLevel.NUCLEAR -> "pm uninstall --user $u $packageName"
+                FreezeLevel.THROTTLE -> "am set-inactive $q true"
+                FreezeLevel.SUSPEND -> "am force-stop --user $u $q"
+                FreezeLevel.HARD_FREEZE -> "am force-stop --user $u $q; pm disable-user --user $u $q"
+                FreezeLevel.NUCLEAR -> "pm uninstall --user $u $q"
             }
             val (exit, out) = runShell(cmd)
             val ok = when (level) {
@@ -78,12 +80,16 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
 
     override suspend fun unfreeze(packageName: String, userId: Int): FreezeResult =
         withContext(Dispatchers.IO) {
+            if (!PackageNames.isValid(packageName) || userId < 0) {
+                return@withContext FreezeResult(false, "Invalid package name")
+            }
             if (!isAvailable()) return@withContext FreezeResult(false, "Shizuku unavailable")
             val u = userId
+            val q = PackageNames.quote(packageName)
             val cmd = if (u == 0) {
-                "pm enable --user 0 $packageName; pm install-existing --user 0 $packageName; am set-inactive $packageName false"
+                "pm enable --user 0 $q; pm install-existing --user 0 $q; am set-inactive $q false"
             } else {
-                "pm enable --user $u $packageName; pm install-existing --user $u $packageName"
+                "pm enable --user $u $q; pm install-existing --user $u $q"
             }
             val (exit, out) = runShell(cmd)
             val ok = exit == 0 && !isFrozenInternal(packageName, FreezeLevel.HARD_FREEZE, u)
@@ -98,24 +104,30 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
             if (userId == 0) {
                 val info = context.packageManager.getApplicationInfo(packageName, 0)
                 when (level) {
-                    FreezeLevel.THROTTLE -> !info.enabled
-                    FreezeLevel.SUSPEND -> {
-                        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                        am.runningAppProcesses.none { it.processName == packageName }
-                    }
+                    // Throttle (set-inactive) never disables the package, so
+                    // enabled-state cannot verify it. Report "not frozen" so
+                    // integrity checks never flip a throttled app's state.
+                    FreezeLevel.THROTTLE -> false
+                    // Force-stop does not disable either; enabled-state stays
+                    // true. Only the shell exit code verifies SUSPEND.
+                    FreezeLevel.SUSPEND -> false
                     FreezeLevel.HARD_FREEZE, FreezeLevel.NUCLEAR -> !info.enabled
                 }
             } else {
                 // Clone / other user: verify via shell (PackageManager only sees user 0).
                 when (level) {
-                    FreezeLevel.HARD_FREEZE, FreezeLevel.NUCLEAR -> {
-                        val (_, out) = runShell("pm list packages -d --user $userId")
+                    FreezeLevel.HARD_FREEZE -> {
+                        // Targeted query: only this package, disabled set.
+                        val (_, out) = runShell("pm list packages -d --user $userId ${PackageNames.quote(packageName)}")
                         out.lineSequence().any { it.trim() == "package:$packageName" }
                     }
-                    FreezeLevel.SUSPEND -> {
-                        val (_, out) = runShell("pm list packages -e --user $userId")
-                        !out.lineSequence().any { it.trim() == "package:$packageName" }
+                    FreezeLevel.NUCLEAR -> {
+                        // Uninstalled-for-user = frozen. Absent from the enabled list.
+                        val (_, out) = runShell("pm list packages --user $userId ${PackageNames.quote(packageName)}")
+                        out.lineSequence().none { it.trim() == "package:$packageName" }
                     }
+                    // Force-stop keeps the package enabled; cannot verify here.
+                    FreezeLevel.SUSPEND -> false
                     FreezeLevel.THROTTLE -> false
                 }
             }
@@ -135,6 +147,7 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
      * Returns (exitCode, combinedOutput).
      */
     private fun runShell(command: String): Pair<Int, String> {
+        var process: Process? = null
         return try {
             val method = Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
@@ -143,12 +156,38 @@ class ShizukuEngine(private val context: Context) : FreezeEngine {
                 String::class.java
             ).apply { isAccessible = true }
             @Suppress("UNCHECKED_CAST")
-            val process = method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val out = reader.readLines().joinToString("\n")
-            val exit = process.waitFor()
-            exit to out
+            val p = method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+            process = p
+            // Drain stdout AND stderr concurrently: reading only stdout while
+            // stderr fills its pipe (>64KB) deadlocks the child forever.
+            val outBuf = StringBuilder()
+            val errBuf = StringBuilder()
+            // Daemon threads: on a timeout the Shizuku remote process may not
+            // close its streams, and non-daemon threads would leak forever.
+            val tOut = Thread { try { p.inputStream.bufferedReader().forEachLine { outBuf.append(it).append("\n") } } catch (e: Exception) { } }
+            val tErr = Thread { try { p.errorStream.bufferedReader().forEachLine { errBuf.append(it).append("\n") } } catch (e: Exception) { } }
+            tOut.isDaemon = true; tErr.isDaemon = true
+            tOut.start(); tErr.start()
+            val waiter = Thread { try { p.waitFor() } catch (e: Exception) { } }
+            waiter.isDaemon = true
+            waiter.start()
+            waiter.join(60_000)
+            if (waiter.isAlive) {
+                p.destroyForcibly()
+                return -1 to "shell timeout: $command"
+            }
+            tOut.join(2000); tErr.join(2000)
+            val exit = p.exitValue()
+            val combined = buildString {
+                append(outBuf)
+                if (errBuf.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n")
+                    append(errBuf)
+                }
+            }
+            exit to combined
         } catch (e: Exception) {
+            try { process?.destroyForcibly() } catch (ignored: Exception) { }
             -1 to (e.message ?: "shell error")
         }
     }

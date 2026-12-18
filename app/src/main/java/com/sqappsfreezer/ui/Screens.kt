@@ -248,7 +248,7 @@ fun AppListScreen(
     var filter by remember { mutableStateOf(AppFilter.INSTALLED) }
 
     val byCategory = when (filter) {
-        AppFilter.INSTALLED -> state.apps.filter { !it.isSystem }
+        AppFilter.INSTALLED -> state.apps.filter { !it.isSystem && !it.isClone }
         AppFilter.NON_SYSTEM -> state.apps.filter { it.isSystem && it.hasLauncher }
         AppFilter.SYSTEM -> state.apps.filter { it.isSystem && !it.hasLauncher }
         AppFilter.CLONES -> state.cloneApps

@@ -88,22 +88,29 @@ class GamingTile : TileService() {
             val db = SQDatabase.get(this@GamingTile)
             val router = EngineRouter(this@GamingTile)
             // SAFETY: only apply a profile explicitly named "Gaming". No dangerous "freeze all" fallback.
-            val gamingPackages: List<String> = db.profileDao().observeAll().first()
+            val gamingProfile = db.profileDao().observeAll().first()
                 .firstOrNull { it.name.equals("Gaming", ignoreCase = true) }
+            val gamingPackages: List<String> = gamingProfile
                 ?.let { com.sqappsfreezer.data.ProfileRepository.parsePackages(it.packageNamesJson) }
                 ?: emptyList()
+            val gamingLevel = gamingProfile?.let { FreezeLevel.fromCode(it.freezeLevel) } ?: FreezeLevel.HARD_FREEZE
             val toFreeze = gamingPackages
             toFreeze.forEach { pkg ->
-                val result = router.freeze(pkg, FreezeLevel.HARD_FREEZE)
+                val result = router.freeze(pkg, gamingLevel)
                 val entry = db.appDao().get(pkg)
                 if (entry != null) {
-                    db.appDao().upsert(entry.copy(isFrozen = result.success, lastActionTime = System.currentTimeMillis()))
+                    db.appDao().upsert(entry.copy(
+                        isFrozen = if (result.success) true else entry.isFrozen,
+                        freezeLevel = if (result.success) gamingLevel.code else entry.freezeLevel,
+                        profileId = if (result.success) gamingProfile?.id ?: entry.profileId else entry.profileId,
+                        lastActionTime = System.currentTimeMillis()
+                    ))
                 }
                 db.logDao().insert(
                     FreezeLog(
                         packageName = pkg,
                         action = "FREEZE",
-                        level = FreezeLevel.HARD_FREEZE.code,
+                        level = gamingLevel.code,
                         engine = "QS_TILE",
                         trigger = "SCHEDULE",
                         success = result.success,

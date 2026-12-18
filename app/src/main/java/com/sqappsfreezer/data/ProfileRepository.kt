@@ -10,7 +10,8 @@ class ProfileRepository(private val db: SQDatabase) {
     fun observeProfiles(): Flow<List<Profile>> = db.profileDao().observeAll()
 
     suspend fun create(name: String, level: FreezeLevel, packages: List<String>): Long {
-        val json = JSONArray(packages).toString()
+        val clean = packages.map { it.trim() }.filter { com.sqappsfreezer.engine.PackageNames.isValid(it) }.distinct()
+        val json = JSONArray(clean).toString()
         return db.profileDao().upsert(
             Profile(name = name, freezeLevel = level.code, packageNamesJson = json)
         )
@@ -41,7 +42,12 @@ class ProfileRepository(private val db: SQDatabase) {
             val name = obj.optString("name", "Imported profile")
             val level = obj.optInt("freezeLevel", FreezeLevel.HARD_FREEZE.code)
             val arr = obj.optJSONArray("packages") ?: JSONArray()
-            val pkgs = (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+            // Imported JSON is untrusted: drop anything that is not a plain
+            // dotted package name (it later reaches `sh -c` via Shizuku).
+            val pkgs = (0 until arr.length()).map { arr.optString(it).trim() }
+                .filter { com.sqappsfreezer.engine.PackageNames.isValid(it) }
+                .distinct()
+            if (pkgs.isEmpty()) return -1L
             create(name, FreezeLevel.fromCode(level), pkgs)
         } catch (e: Exception) {
             -1L

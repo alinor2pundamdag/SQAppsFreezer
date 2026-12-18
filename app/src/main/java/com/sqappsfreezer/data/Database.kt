@@ -8,7 +8,7 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [AppEntry::class, Profile::class, FreezeLog::class, Schedule::class, Setting::class],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class SQDatabase : RoomDatabase() {
     abstract fun appDao(): AppDao
@@ -26,7 +26,12 @@ abstract class SQDatabase : RoomDatabase() {
                     context.applicationContext,
                     SQDatabase::class.java,
                     "sqappsfreezer.db"
-                ).fallbackToDestructiveMigration().build().also { instance = it }
+                )
+                // NOTE: no destructive fallback. Any future schema bump MUST
+                // ship a real Migration (schemas are exported to app/schemas).
+                // fallbackToDestructiveMigration() would silently wipe
+                // profiles/schedules/frozen-state on upgrade.
+                .build().also { instance = it }
             }
     }
 }

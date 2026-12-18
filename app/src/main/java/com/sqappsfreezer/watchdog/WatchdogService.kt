@@ -23,6 +23,7 @@ import com.sqappsfreezer.R
  */
 class WatchdogService : Service() {
 
+    @Volatile private var screenReceiverRegistered = false
     private val screenReceiver = ScreenStateReceiver()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -33,20 +34,26 @@ class WatchdogService : Service() {
         val started = startForegroundSafe(buildNotification())
         if (!started) return START_NOT_STICKY
         // Screen-off automation trigger (dynamic; stays alive with the FGS).
-        try {
-            val filter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF) }
-            androidx.core.content.ContextCompat.registerReceiver(
-                this, screenReceiver, filter,
-                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-        } catch (e: Exception) {
-            // already registered / not permitted
+        // Guard: onStartCommand can fire repeatedly (sticky redelivery) —
+        // registering twice would double-deliver SCREEN_OFF.
+        if (!screenReceiverRegistered) {
+            try {
+                val filter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF) }
+                androidx.core.content.ContextCompat.registerReceiver(
+                    this, screenReceiver, filter,
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                screenReceiverRegistered = true
+            } catch (e: Exception) {
+                // already registered / not permitted
+            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
+        screenReceiverRegistered = false
         super.onDestroy()
     }
 

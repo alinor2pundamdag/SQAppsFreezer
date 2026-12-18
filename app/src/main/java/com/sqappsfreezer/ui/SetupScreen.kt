@@ -27,7 +27,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -192,14 +196,19 @@ fun SetupScreen(
         )
 
         // Diagnostics: last crash (if any) — proves/disproves "force-stop" cause.
-        val crashLog = remember {
-            runCatching {
-                java.io.File(context.filesDir, "crash.log").takeIf { it.exists() }?.readText()?.takeLast(1400)
-            }.getOrNull()
+        // Loaded off the main thread (file IO in composition can jank/ANR on
+        // a large log) and refreshed whenever this screen is shown.
+        var crashLog by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) {
+            crashLog = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    java.io.File(context.filesDir, "crash.log").takeIf { it.exists() }?.readText()?.takeLast(1400)
+                }.getOrNull()
+            }
         }
         if (!crashLog.isNullOrBlank()) {
             Text("Last crash (diagnostics)", color = NeonRed, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(crashLog, color = TextMuted, fontSize = 9.sp)
+            Text(crashLog ?: "", color = TextMuted, fontSize = 9.sp)
         }
     }
 }
